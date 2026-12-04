@@ -102,7 +102,7 @@
 
     <div class="card hidden" id="drawCard">
       <h2><span class="step">3</span>Run the draw</h2>
-      <p>Everyone is paired randomly, nobody gets themselves. Assignments are encrypted in your browser — even you won't see who got whom.</p>
+      <p>Everyone is paired randomly, nobody gets themselves. Employees only see their own match; as admin you can view or download the full list after the draw.</p>
       <button id="drawBtn">🎲 Generate assignments</button>
       <div class="bar hidden" id="barWrap"><div id="bar"></div></div>
       <div class="msg" id="drawMsg"></div>
@@ -110,6 +110,16 @@
         <button class="green" id="dlJson">⬇ assignments.json</button>
         <button class="green" id="dlCreds">⬇ Employee credentials (.xlsx)</button>
       </div>
+    </div>
+
+    <div class="card hidden" id="resultsCard">
+      <h2>🔒 Who got whom <span style="color:var(--muted);font-weight:400">(admin only)</span></h2>
+      <p>Hidden by default so you don't spoil it by accident. This list exists only in this browser tab — download it if you need to keep it.</p>
+      <div class="row">
+        <button class="ghost" id="toggleResults">👁 Show list</button>
+        <button class="green" id="dlResults">⬇ Download results (.xlsx)</button>
+      </div>
+      <div class="scroll hidden" id="resultsWrap" style="margin-top:14px"><table id="resultsTable"></table></div>
     </div>
 
     <div class="card hidden" id="publishCard">
@@ -134,7 +144,7 @@
   const enc = new TextEncoder();
   const $ = id => document.getElementById(id);
   const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
-  let employees = [], result = null;
+  let employees = [], result = null, pairs = [];
 
   /* ---------- crypto ---------- */
   async function sha256Hex(s){
@@ -243,7 +253,7 @@
       $('preview').innerHTML = '<tr><th>Name</th><th>Employee ID</th><th>Department</th><th>Fixed → gives to</th></tr>' +
         list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(e.id)}</td><td>${esc(e.dept)}</td><td>${esc(e.gives)}</td></tr>`).join('');
       ['previewCard','drawCard'].forEach(id => $(id).classList.remove('hidden'));
-      ['downloads','publishCard'].forEach(id => $(id).classList.add('hidden'));
+      ['downloads','publishCard','resultsCard'].forEach(id => $(id).classList.add('hidden')); pairs = [];
       setMsg($('drawMsg'), '');
     }catch(err){
       setMsg(msg, 'Could not read that file. Please use the template format.', 'err');
@@ -283,9 +293,10 @@
         receiverOf.set(keyOf(tail), head);
       });
       const order = employees;
-      const entries = {};
+      const entries = {}; pairs = [];
       for(let i=0;i<order.length;i++){
         const giver = order[i], receiver = receiverOf.get(keyOf(giver));
+        pairs.push({giver, receiver});
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const id = giver.id.toLowerCase();
@@ -297,7 +308,10 @@
       }
       result = {version:1, generatedAt:new Date().toISOString(), entries};
       setMsg($('drawMsg'), `✓ Draw complete for ${order.length} employees.`, 'ok');
-      ['downloads','publishCard'].forEach(id => $(id).classList.remove('hidden'));
+      ['downloads','publishCard','resultsCard'].forEach(id => $(id).classList.remove('hidden'));
+      $('resultsWrap').classList.add('hidden'); $('toggleResults').textContent = '👁 Show list';
+      $('resultsTable').innerHTML = '<tr><th>Secret Santa</th><th>ID</th><th>Gifts to</th><th>ID</th><th>Department</th></tr>' +
+        pairs.map(p => `<tr><td>${esc(p.giver.name)}</td><td>${esc(p.giver.id)}</td><td><b>${esc(p.receiver.name)}</b></td><td>${esc(p.receiver.id)}</td><td>${esc(p.receiver.dept)}</td></tr>`).join('');
     }catch(err){
       setMsg($('drawMsg'), err.message && err.message.startsWith('Fixed') ? err.message : 'Something went wrong during the draw.', 'err');
     }finally{ btn.disabled = false; }
@@ -308,6 +322,18 @@
     const blob = new Blob([JSON.stringify(result)], {type:'application/json'});
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'assignments.json'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('toggleResults').addEventListener('click', () => {
+    const hidden = $('resultsWrap').classList.toggle('hidden');
+    $('toggleResults').textContent = hidden ? '👁 Show list' : '🙈 Hide list';
+  });
+  $('dlResults').addEventListener('click', () => {
+    const ws = XLSX.utils.json_to_sheet(pairs.map(p => ({
+      'Secret Santa': p.giver.name, 'Secret Santa ID': p.giver.id,
+      'Gifts To': p.receiver.name, 'Receiver ID': p.receiver.id, 'Receiver Department': p.receiver.dept
+    })));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Results');
+    XLSX.writeFile(wb, 'secret-santa-results.xlsx');
   });
   $('dlCreds').addEventListener('click', () => {
     const ws = XLSX.utils.json_to_sheet(employees.map(e => ({
