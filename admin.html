@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Secret Santa – Admin</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --red:#c62828; --red-dark:#8e1b1b; --green:#2e7d32; --bg:#fdf6f0; --card:#fff;
+    --text:#2b2323; --muted:#7a6f6f; --border:#ecdcd2;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#1a1414; --card:#241b1b; --text:#f4eae6; --muted:#a79a96; --border:#3a2d2d; }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; padding:24px 16px; color:var(--text); background:var(--bg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  .wrap{max-width:720px; margin:0 auto}
+  header{text-align:center; margin-bottom:24px}
+  header .emoji{font-size:44px}
+  h1{margin:6px 0 2px; font-size:26px}
+  .sub{color:var(--muted); font-size:15px; margin:0}
+  .card{background:var(--card); border:1px solid var(--border); border-radius:16px; padding:24px; margin-bottom:16px;
+        box-shadow:0 6px 24px rgba(0,0,0,.05)}
+  .card h2{margin:0 0 4px; font-size:17px}
+  .card p{margin:0 0 14px; color:var(--muted); font-size:14px}
+  .step{display:inline-flex; width:24px; height:24px; border-radius:50%; background:var(--red); color:#fff;
+        align-items:center; justify-content:center; font-size:13px; margin-right:8px}
+  input[type=password]{width:100%; padding:12px 14px; font-size:16px; border-radius:10px; border:1px solid var(--border);
+        background:transparent; color:var(--text); outline:none}
+  input[type=password]:focus{border-color:var(--red); box-shadow:0 0 0 3px rgba(198,40,40,.15)}
+  button{padding:11px 18px; font-size:15px; font-weight:600; border-radius:10px; border:0; cursor:pointer;
+         background:var(--red); color:#fff; transition:.15s}
+  button:hover{background:var(--red-dark)}
+  button:disabled{opacity:.5; cursor:not-allowed}
+  button.ghost{background:transparent; color:var(--text); border:1px solid var(--border)}
+  button.ghost:hover{background:rgba(128,128,128,.1)}
+  button.green{background:var(--green)}
+  button.green:hover{background:#1f5c23}
+  .row{display:flex; gap:10px; flex-wrap:wrap}
+  .drop{border:2px dashed var(--border); border-radius:12px; padding:28px; text-align:center; cursor:pointer; color:var(--muted)}
+  .drop.over{border-color:var(--red); background:rgba(198,40,40,.06)}
+  .drop b{color:var(--text)}
+  .msg{margin-top:12px; font-size:14px}
+  .msg.err{color:var(--red)} .msg.ok{color:var(--green)}
+  table{width:100%; border-collapse:collapse; font-size:14px}
+  th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--border)}
+  th{color:var(--muted); font-weight:600}
+  .scroll{max-height:260px; overflow:auto; border:1px solid var(--border); border-radius:10px}
+  .hidden{display:none}
+  ol{margin:0; padding-left:20px; font-size:14px; line-height:1.7; color:var(--muted)}
+  ol b, ol code{color:var(--text)}
+  code{background:rgba(128,128,128,.15); padding:1px 6px; border-radius:5px}
+  .bar{height:8px; border-radius:4px; background:var(--border); overflow:hidden; margin-top:12px}
+  .bar div{height:100%; width:0; background:var(--green); transition:width .15s}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="emoji">🎄</div>
+    <h1>Secret Santa Admin</h1>
+    <p class="sub">Upload employees, run the draw, publish</p>
+  </header>
+
+  <!-- LOGIN -->
+  <section id="login" class="card" style="max-width:400px;margin:40px auto">
+    <h2>Admin login</h2>
+    <p>Enter the admin password to continue.</p>
+    <form id="loginForm">
+      <input type="password" id="pw" placeholder="Password" required autofocus>
+      <div class="msg err" id="loginErr"></div>
+      <button type="submit" style="width:100%;margin-top:14px">Log in</button>
+    </form>
+  </section>
+
+  <!-- DASHBOARD -->
+  <section id="dash" class="hidden">
+
+    <div class="card">
+      <h2><span class="step">1</span>Upload employees</h2>
+      <p>Excel file (.xlsx / .xls / .csv) with columns: <b>Name</b>, <b>Employee ID</b>, and optionally <b>Department</b> and <b>Access Code</b>. Missing access codes are generated automatically.</p>
+      <div class="drop" id="drop">
+        <b>Click to choose a file</b> or drag &amp; drop it here
+        <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="tpl">Download Excel template</button>
+      </div>
+      <div class="msg" id="uploadMsg"></div>
+    </div>
+
+    <div class="card hidden" id="previewCard">
+      <h2><span class="step">2</span>Review employees <span id="count" style="color:var(--muted);font-weight:400"></span></h2>
+      <div class="scroll"><table id="preview"></table></div>
+    </div>
+
+    <div class="card hidden" id="drawCard">
+      <h2><span class="step">3</span>Run the draw</h2>
+      <p>Everyone is paired randomly, nobody gets themselves. Assignments are encrypted in your browser — even you won't see who got whom.</p>
+      <button id="drawBtn">🎲 Generate assignments</button>
+      <div class="bar hidden" id="barWrap"><div id="bar"></div></div>
+      <div class="msg" id="drawMsg"></div>
+      <div class="row hidden" id="downloads" style="margin-top:14px">
+        <button class="green" id="dlJson">⬇ assignments.json</button>
+        <button class="green" id="dlCreds">⬇ Employee credentials (.xlsx)</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="publishCard">
+      <h2><span class="step">4</span>Publish</h2>
+      <ol>
+        <li>Replace the <code>assignments.json</code> in your project folder with the downloaded one.</li>
+        <li>Commit &amp; push (or run <code>vercel --prod</code>) to redeploy.</li>
+        <li>Share each employee's <b>Employee ID</b> and <b>Access Code</b> from the credentials file.</li>
+      </ol>
+    </div>
+
+    <div style="text-align:center"><button class="ghost" id="logout">Log out</button></div>
+  </section>
+</div>
+
+<script>
+  /* ============ CONFIG ============ */
+  // Change this password before deploying!
+  const ADMIN_PASSWORD = "admin@santa";
+  /* ================================= */
+
+  const enc = new TextEncoder();
+  const $ = id => document.getElementById(id);
+  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  let employees = [], result = null;
+
+  /* ---------- crypto ---------- */
+  async function sha256Hex(s){
+    const h = await crypto.subtle.digest('SHA-256', enc.encode(s));
+    return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2,'0')).join('');
+  }
+  async function deriveKey(secret, salt){
+    const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      {name:'PBKDF2', salt, iterations:100000, hash:'SHA-256'},
+      base, {name:'AES-GCM', length:256}, false, ['encrypt']
+    );
+  }
+  function randInt(n){ // unbiased random int in [0,n)
+    const max = Math.floor(0x100000000 / n) * n; let x;
+    do{ x = crypto.getRandomValues(new Uint32Array(1))[0]; }while(x >= max);
+    return x % n;
+  }
+  function shuffle(a){
+    a = a.slice();
+    for(let i=a.length-1;i>0;i--){ const j=randInt(i+1); [a[i],a[j]]=[a[j],a[i]]; }
+    return a;
+  }
+  function genCode(){
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    return Array.from({length:8}, () => chars[randInt(chars.length)]).join('');
+  }
+
+  /* ---------- login ---------- */
+  function showDash(){ $('login').classList.add('hidden'); $('dash').classList.remove('hidden'); }
+  if(sessionStorage.getItem('santa_admin') === '1') showDash();
+
+  $('loginForm').addEventListener('submit', e => {
+    e.preventDefault();
+    if($('pw').value === ADMIN_PASSWORD){
+      sessionStorage.setItem('santa_admin','1'); showDash();
+    } else $('loginErr').textContent = 'Incorrect password.';
+  });
+  $('logout').addEventListener('click', () => { sessionStorage.removeItem('santa_admin'); location.reload(); });
+
+  /* ---------- file upload ---------- */
+  const drop = $('drop'), file = $('file');
+  drop.addEventListener('click', () => file.click());
+  ['dragover','dragenter'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+  file.addEventListener('change', () => handleFile(file.files[0]));
+
+  $('tpl').addEventListener('click', () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Name','Employee ID','Department','Access Code'],
+      ['Asha Rao','EMP001','Engineering',''],
+      ['Rahul Mehta','EMP002','Sales',''],
+      ['Priya Nair','EMP003','HR','']
+    ]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Employees');
+    XLSX.writeFile(wb, 'employees-template.xlsx');
+  });
+
+  function setMsg(el, text, cls){ el.textContent = text; el.className = 'msg ' + (cls||''); }
+
+  async function handleFile(f){
+    if(!f) return;
+    const msg = $('uploadMsg');
+    try{
+      const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:''});
+      const pick = (r, names) => {
+        for(const k of Object.keys(r)){
+          if(names.includes(k.toLowerCase().replace(/[^a-z]/g,''))) return String(r[k]).trim();
+        }
+        return '';
+      };
+      const list = [], seen = new Set(), problems = [];
+      rows.forEach((r, i) => {
+        const name = pick(r, ['name','employeename','fullname']);
+        const id   = pick(r, ['employeeid','empid','id','employeeno','empno']);
+        const dept = pick(r, ['department','dept','team']);
+        let code   = pick(r, ['accesscode','password','pin','code']);
+        if(!name && !id) return; // blank row
+        if(!name || !id){ problems.push(`Row ${i+2}: missing name or employee ID`); return; }
+        const key = id.toLowerCase();
+        if(seen.has(key)){ problems.push(`Row ${i+2}: duplicate employee ID "${id}"`); return; }
+        seen.add(key);
+        list.push({name, id, dept, code: code ? code.toUpperCase() : genCode()});
+      });
+
+      if(problems.length){ setMsg(msg, problems.slice(0,5).join(' • ') + (problems.length>5 ? ` …and ${problems.length-5} more` : ''), 'err'); return; }
+      if(list.length < 2){ setMsg(msg, 'Need at least 2 employees.', 'err'); return; }
+
+      employees = list; result = null;
+      setMsg(msg, `✓ Loaded ${list.length} employees from ${f.name}`, 'ok');
+      $('count').textContent = `(${list.length})`;
+      $('preview').innerHTML = '<tr><th>Name</th><th>Employee ID</th><th>Department</th></tr>' +
+        list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(e.id)}</td><td>${esc(e.dept)}</td></tr>`).join('');
+      ['previewCard','drawCard'].forEach(id => $(id).classList.remove('hidden'));
+      ['downloads','publishCard'].forEach(id => $(id).classList.add('hidden'));
+      setMsg($('drawMsg'), '');
+    }catch(err){
+      setMsg(msg, 'Could not read that file. Please use the template format.', 'err');
+    }
+  }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  /* ---------- draw ---------- */
+  $('drawBtn').addEventListener('click', async () => {
+    const btn = $('drawBtn'); btn.disabled = true;
+    $('barWrap').classList.remove('hidden'); $('bar').style.width = '0';
+    setMsg($('drawMsg'), 'Encrypting assignments…');
+    try{
+      // A single shuffled cycle guarantees nobody draws themselves
+      const order = shuffle(employees);
+      const entries = {};
+      for(let i=0;i<order.length;i++){
+        const giver = order[i], receiver = order[(i+1) % order.length];
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const id = giver.id.toLowerCase();
+        const key = await deriveKey(id + ':' + giver.code, salt);
+        const payload = JSON.stringify({giver: giver.name, receiver: receiver.name, department: receiver.dept});
+        const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, enc.encode(payload));
+        entries[await sha256Hex('id:' + id)] = {s: b64(salt), i: b64(iv), d: b64(ct)};
+        $('bar').style.width = Math.round((i+1)/order.length*100) + '%';
+      }
+      result = {version:1, generatedAt:new Date().toISOString(), entries};
+      setMsg($('drawMsg'), `✓ Draw complete for ${order.length} employees.`, 'ok');
+      ['downloads','publishCard'].forEach(id => $(id).classList.remove('hidden'));
+    }catch(err){
+      setMsg($('drawMsg'), 'Something went wrong during the draw.', 'err');
+    }finally{ btn.disabled = false; }
+  });
+
+  /* ---------- downloads ---------- */
+  $('dlJson').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(result)], {type:'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'assignments.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('dlCreds').addEventListener('click', () => {
+    const ws = XLSX.utils.json_to_sheet(employees.map(e => ({
+      'Name': e.name, 'Employee ID': e.id, 'Department': e.dept, 'Access Code': e.code
+    })));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Credentials');
+    XLSX.writeFile(wb, 'secret-santa-credentials.xlsx');
+  });
+</script>
+</body>
+</html>

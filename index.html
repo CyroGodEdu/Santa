@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secret Santa 🎅</title>
+<style>
+  :root{
+    --red:#c62828; --red-dark:#8e1b1b; --green:#2e7d32; --bg:#fdf6f0; --card:#fff;
+    --text:#2b2323; --muted:#7a6f6f; --border:#ecdcd2;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#1a1414; --card:#241b1b; --text:#f4eae6; --muted:#a79a96; --border:#3a2d2d; }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--text);
+    background:
+      radial-gradient(circle at 15% 10%, rgba(198,40,40,.12), transparent 40%),
+      radial-gradient(circle at 85% 90%, rgba(46,125,50,.12), transparent 40%),
+      var(--bg);
+  }
+  .card{
+    width:100%; max-width:400px; background:var(--card); border:1px solid var(--border);
+    border-radius:20px; padding:32px 28px; box-shadow:0 10px 40px rgba(0,0,0,.08); text-align:center;
+  }
+  .emoji{font-size:52px; line-height:1}
+  h1{margin:12px 0 4px; font-size:26px}
+  p.sub{margin:0 0 24px; color:var(--muted); font-size:15px}
+  label{display:block; text-align:left; font-size:13px; font-weight:600; margin:14px 0 6px}
+  input{
+    width:100%; padding:12px 14px; font-size:16px; border-radius:10px; border:1px solid var(--border);
+    background:transparent; color:var(--text); outline:none;
+  }
+  input:focus{border-color:var(--red); box-shadow:0 0 0 3px rgba(198,40,40,.15)}
+  button{
+    width:100%; margin-top:22px; padding:13px; font-size:16px; font-weight:600; color:#fff; cursor:pointer;
+    background:var(--red); border:0; border-radius:10px; transition:.15s;
+  }
+  button:hover{background:var(--red-dark)}
+  button:disabled{opacity:.6; cursor:wait}
+  .error{margin-top:14px; color:var(--red); font-size:14px; min-height:20px}
+  .hidden{display:none}
+  .gift{
+    font-size:84px; cursor:pointer; display:inline-block; margin:6px 0; background:none; border:0; width:auto; padding:0;
+    animation:bob 1.6s ease-in-out infinite;
+  }
+  .gift:hover{background:none}
+  @keyframes bob{50%{transform:translateY(-8px) rotate(-4deg)}}
+  .hint{color:var(--muted); font-size:14px}
+  .reveal{animation:pop .5s ease}
+  @keyframes pop{from{transform:scale(.6); opacity:0} to{transform:scale(1); opacity:1}}
+  .name{font-size:32px; font-weight:800; color:var(--red); margin:8px 0 4px; word-break:break-word}
+  .dept{color:var(--muted); font-size:15px}
+  .note{
+    margin-top:22px; padding:12px; border-radius:10px; font-size:13px; color:var(--muted);
+    background:rgba(46,125,50,.1);
+  }
+  .link{background:none; color:var(--muted); font-size:14px; margin-top:16px; padding:6px; text-decoration:underline; width:auto}
+  .link:hover{background:none; color:var(--text)}
+</style>
+</head>
+<body>
+<main class="card">
+
+  <!-- Login -->
+  <section id="login">
+    <div class="emoji">🎅</div>
+    <h1>Secret Santa</h1>
+    <p class="sub">Log in to find out who you're gifting</p>
+    <form id="form" autocomplete="off">
+      <label for="empId">Employee ID</label>
+      <input id="empId" required placeholder="e.g. EMP001">
+      <label for="code">Access code</label>
+      <input id="code" type="password" required placeholder="Shared by your admin">
+      <button id="btn" type="submit">Find my Secret Santa</button>
+      <div class="error" id="error"></div>
+    </form>
+  </section>
+
+  <!-- Result -->
+  <section id="result" class="hidden">
+    <div class="emoji">🎁</div>
+    <h1 id="hello"></h1>
+    <p class="sub">You are the Secret Santa for…</p>
+
+    <div id="closed">
+      <button class="gift" id="gift" aria-label="Reveal">🎁</button>
+      <div class="hint">Tap the gift to reveal</div>
+    </div>
+
+    <div id="opened" class="hidden reveal">
+      <div class="name" id="receiver"></div>
+      <div class="dept" id="dept"></div>
+      <div class="note">🤫 Keep it secret! Don't tell anyone who you got.</div>
+    </div>
+
+    <button class="link" id="logout">Log out</button>
+  </section>
+
+</main>
+
+<script>
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const $ = id => document.getElementById(id);
+
+  async function sha256Hex(s){
+    const h = await crypto.subtle.digest('SHA-256', enc.encode(s));
+    return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2,'0')).join('');
+  }
+  async function deriveKey(secret, salt){
+    const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      {name:'PBKDF2', salt, iterations:100000, hash:'SHA-256'},
+      base, {name:'AES-GCM', length:256}, false, ['decrypt']
+    );
+  }
+
+  $('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('error'), btn = $('btn');
+    err.textContent = ''; btn.disabled = true; btn.textContent = 'Checking…';
+    try{
+      const id = $('empId').value.trim().toLowerCase();
+      const code = $('code').value.trim().toUpperCase();
+
+      const res = await fetch('assignments.json?t=' + Date.now());
+      if(!res.ok) throw new Error('load');
+      const data = await res.json();
+      if(!data.entries || !Object.keys(data.entries).length){
+        err.textContent = 'The draw has not been done yet. Please check back soon!';
+        return;
+      }
+
+      const entry = data.entries[await sha256Hex('id:' + id)];
+      if(!entry){ err.textContent = 'Invalid Employee ID or access code.'; return; }
+
+      let info;
+      try{
+        const key = await deriveKey(id + ':' + code, unb64(entry.s));
+        const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(entry.i)}, key, unb64(entry.d));
+        info = JSON.parse(dec.decode(plain));
+      }catch{
+        err.textContent = 'Invalid Employee ID or access code.'; return;
+      }
+
+      $('hello').textContent = 'Hi, ' + info.giver + '! 👋';
+      $('receiver').textContent = info.receiver;
+      $('dept').textContent = info.department || '';
+      $('login').classList.add('hidden');
+      $('result').classList.remove('hidden');
+    }catch{
+      err.textContent = 'Something went wrong. Please try again.';
+    }finally{
+      btn.disabled = false; btn.textContent = 'Find my Secret Santa';
+    }
+  });
+
+  $('gift').addEventListener('click', () => {
+    $('closed').classList.add('hidden');
+    $('opened').classList.remove('hidden');
+  });
+
+  $('logout').addEventListener('click', () => {
+    $('form').reset();
+    $('opened').classList.add('hidden');
+    $('closed').classList.remove('hidden');
+    $('result').classList.add('hidden');
+    $('login').classList.remove('hidden');
+  });
+</script>
+</body>
+</html>
