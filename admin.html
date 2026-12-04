@@ -84,7 +84,7 @@
 
     <div class="card">
       <h2><span class="step">1</span>Upload employees</h2>
-      <p>Excel file (.xlsx / .xls / .csv) with columns: <b>Name</b>, <b>Employee ID</b>, and optionally <b>Department</b> and <b>Access Code</b>. Missing access codes are generated automatically.</p>
+      <p>Excel file (.xlsx / .xls / .csv) with columns: <b>Name</b>, <b>Employee ID</b>, and optionally <b>Department</b>, <b>Access Code</b> and <b>Gives To</b> (Employee ID this person must gift — leave blank for a random draw). Missing access codes are generated automatically.</p>
       <div class="drop" id="drop">
         <b>Click to choose a file</b> or drag &amp; drop it here
         <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden>
@@ -185,10 +185,10 @@
 
   $('tpl').addEventListener('click', () => {
     const ws = XLSX.utils.aoa_to_sheet([
-      ['Name','Employee ID','Department','Access Code'],
-      ['Asha Rao','EMP001','Engineering',''],
-      ['Rahul Mehta','EMP002','Sales',''],
-      ['Priya Nair','EMP003','HR','']
+      ['Name','Employee ID','Department','Access Code','Gives To'],
+      ['Asha Rao','EMP001','Engineering','','EMP002'],
+      ['Rahul Mehta','EMP002','Sales','',''],
+      ['Priya Nair','EMP003','HR','','']
     ]);
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Employees');
     XLSX.writeFile(wb, 'employees-template.xlsx');
@@ -214,12 +214,24 @@
         const id   = pick(r, ['employeeid','empid','id','employeeno','empno']);
         const dept = pick(r, ['department','dept','team']);
         let code   = pick(r, ['accesscode','password','pin','code']);
+        const gives = pick(r, ['givesto','givestoemployeeid','fixedreceiver','receiverid']);
         if(!name && !id) return; // blank row
         if(!name || !id){ problems.push(`Row ${i+2}: missing name or employee ID`); return; }
         const key = id.toLowerCase();
         if(seen.has(key)){ problems.push(`Row ${i+2}: duplicate employee ID "${id}"`); return; }
         seen.add(key);
-        list.push({name, id, dept, code: code ? code.toUpperCase() : genCode()});
+        list.push({name, id, dept, gives, code: code ? code.toUpperCase() : genCode()});
+      });
+
+      // validate fixed pairs ("Gives To")
+      const ids = new Set(list.map(e => e.id.toLowerCase())), taken = new Map();
+      list.forEach(e => {
+        if(!e.gives) return;
+        const t = e.gives.toLowerCase();
+        if(!ids.has(t)) problems.push(`${e.id}: "Gives To" ID "${e.gives}" not found`);
+        else if(t === e.id.toLowerCase()) problems.push(`${e.id}: cannot gift themselves`);
+        else if(taken.has(t)) problems.push(`${e.id} and ${taken.get(t)} both give to "${e.gives}"`);
+        else taken.set(t, e.id);
       });
 
       if(problems.length){ setMsg(msg, problems.slice(0,5).join(' • ') + (problems.length>5 ? ` …and ${problems.length-5} more` : ''), 'err'); return; }
@@ -228,8 +240,8 @@
       employees = list; result = null;
       setMsg(msg, `✓ Loaded ${list.length} employees from ${f.name}`, 'ok');
       $('count').textContent = `(${list.length})`;
-      $('preview').innerHTML = '<tr><th>Name</th><th>Employee ID</th><th>Department</th></tr>' +
-        list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(e.id)}</td><td>${esc(e.dept)}</td></tr>`).join('');
+      $('preview').innerHTML = '<tr><th>Name</th><th>Employee ID</th><th>Department</th><th>Fixed → gives to</th></tr>' +
+        list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(e.id)}</td><td>${esc(e.dept)}</td><td>${esc(e.gives)}</td></tr>`).join('');
       ['previewCard','drawCard'].forEach(id => $(id).classList.remove('hidden'));
       ['downloads','publishCard'].forEach(id => $(id).classList.add('hidden'));
       setMsg($('drawMsg'), '');
@@ -245,11 +257,35 @@
     $('barWrap').classList.remove('hidden'); $('bar').style.width = '0';
     setMsg($('drawMsg'), 'Encrypting assignments…');
     try{
-      // A single shuffled cycle guarantees nobody draws themselves
-      const order = shuffle(employees);
+      // Fixed pairs are kept; everyone else is chained randomly into one loop.
+      const key = e => e.id.toLowerCase();
+      const byId = new Map(employees.map(e => [key(e), e]));
+      const fixedNext = new Map(), hasIncoming = new Set();
+      employees.forEach(e => { if(e.gives){ fixedNext.set(key(e), byId.get(e.gives.toLowerCase())); hasIncoming.add(e.gives.toLowerCase()); } });
+
+      // Build chains (A→B→C…) starting from people nobody is fixed to gift to
+      const units = [];
+      employees.forEach(e => {
+        if(hasIncoming.has(key(e))) return;
+        const chain = [e]; let cur = e;
+        while(fixedNext.has(key(cur))){ cur = fixedNext.get(key(cur)); chain.push(cur); }
+        units.push(chain);
+      });
+      // (anyone not in a chain is part of a fully fixed closed loop and needs nothing more)
+
+      if(units.length === 1 && units[0].length === 1) throw new Error('Fixed pairs leave one person with nobody to gift. Adjust the "Gives To" column.');
+
+      const receiverOf = new Map();
+      fixedNext.forEach((r, g) => receiverOf.set(g, r));
+      const mixed = shuffle(units);
+      mixed.forEach((chain, i) => {
+        const tail = chain[chain.length-1], head = mixed[(i+1) % mixed.length][0];
+        receiverOf.set(key(tail), head);
+      });
+      const order = employees;
       const entries = {};
       for(let i=0;i<order.length;i++){
-        const giver = order[i], receiver = order[(i+1) % order.length];
+        const giver = order[i], receiver = receiverOf.get(key(giver));
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const id = giver.id.toLowerCase();
@@ -263,7 +299,7 @@
       setMsg($('drawMsg'), `✓ Draw complete for ${order.length} employees.`, 'ok');
       ['downloads','publishCard'].forEach(id => $(id).classList.remove('hidden'));
     }catch(err){
-      setMsg($('drawMsg'), 'Something went wrong during the draw.', 'err');
+      setMsg($('drawMsg'), err.message && err.message.startsWith('Fixed') ? err.message : 'Something went wrong during the draw.', 'err');
     }finally{ btn.disabled = false; }
   });
 
